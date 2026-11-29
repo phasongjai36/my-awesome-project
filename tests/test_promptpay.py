@@ -110,6 +110,47 @@ def test_verify_promptpay_rejects_garbage():
     assert not verify_promptpay("")
 
 
+# ---------- ภาษาไทย / ขอบเขตของค่า ----------
+
+
+def test_tlv_length_counts_bytes_not_characters():
+    # "ร้าน" = 4 อักขระ แต่ 12 ไบต์ใน UTF-8
+    encoded = tlv("59", "ร้าน")
+    assert encoded == "5912ร้าน"
+
+
+def test_build_promptpay_accepts_thai_merchant_name():
+    payload = build_promptpay(
+        100.0, FAKE_CITIZEN_ID, "citizen", "ร้านดอกไม้", "กรุงเทพ"
+    )
+    assert verify_promptpay(payload)
+
+
+def test_build_promptpay_truncates_thai_fields_by_bytes():
+    long_name = "ร้านดอกไม้สวยงามมากกกกกกกกกกกกกก"
+    payload = build_promptpay(100.0, FAKE_CITIZEN_ID, "citizen", long_name)
+    # หา field 59 แล้วเช็คว่าความยาว value (ไบต์) ตรงกับ length ที่ประกาศ
+    raw = payload.encode("utf-8")
+    idx = raw.index(b"59")
+    declared = int(raw[idx + 2 : idx + 4])
+    value = raw[idx + 4 : idx + 4 + declared].decode("utf-8")
+    assert declared <= 25
+    assert long_name.startswith(value)
+    assert verify_promptpay(payload)
+
+
+def test_build_promptpay_uses_sub_tag_03_for_wallet():
+    payload = build_promptpay(100.0, "999999999999999", "wallet")
+    # sub-tag 03 = e-wallet 15 หลัก
+    assert "0315" + "999999999999999" in payload
+    assert verify_promptpay(payload)
+
+
+def test_build_promptpay_rejects_negative_amount():
+    with pytest.raises(ValueError):
+        build_promptpay(-1.0, FAKE_CITIZEN_ID, "citizen")
+
+
 # ---------- การอ่านค่าตั้งจาก .env / environment ----------
 
 
