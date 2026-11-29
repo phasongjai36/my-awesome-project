@@ -25,7 +25,16 @@ CURRENCY_THB = "764"
 
 def tlv(tag: str, value: str) -> str:
     """Encode a tag-length-value field (length is bytes, not characters)."""
-    return f"{tag}{len(value):02d}{value}"
+    raw = value.encode("utf-8")
+    return f"{tag}{len(raw):02d}{value}"
+
+
+def truncate_bytes(value: str, max_bytes: int) -> str:
+    """Cut a string to at most max_bytes when encoded as UTF-8."""
+    raw = value.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return value
+    return raw[:max_bytes].decode("utf-8", errors="ignore")
 
 
 def crc16_ccitt(data: bytes) -> int:
@@ -87,10 +96,16 @@ def build_promptpay(
     The amount is embedded so the payer never has to key it in — the amount in the QR
     always matches the receipt.
     """
+    if amount < 0:
+        raise ValueError("amount must not be negative")
+
     target = format_target(pp_id, id_type)
     if id_type == "phone":
         # Sub-tag 01 = mobile number (no leading zero, prefixed per BOT spec).
         sub = tlv("01", target)
+    elif id_type == "wallet":
+        # Sub-tag 03 = e-wallet ID (15 digits).
+        sub = tlv("03", target)
     else:
         # Sub-tag 02 = citizen ID / tax ID (13 digits).
         sub = tlv("02", target)
@@ -107,13 +122,13 @@ def build_promptpay(
         + tlv("53", CURRENCY_THB)
         + f54
         + tlv("58", COUNTRY_TH)
-        + tlv("59", merchant_name[:25])
-        + tlv("60", merchant_city[:15])
+        + tlv("59", truncate_bytes(merchant_name, 25))
+        + tlv("60", truncate_bytes(merchant_city, 15))
         + f62
     )
 
     body = payload + "6304"
-    return body + f"{crc16_ccitt(body.encode('ascii')):04X}"
+    return body + f"{crc16_ccitt(body.encode('utf-8')):04X}"
 
 
 def verify_promptpay(payload: str) -> bool:
@@ -125,4 +140,4 @@ def verify_promptpay(payload: str) -> bool:
         expected = int(crc_hex, 16)
     except ValueError:
         return False
-    return crc16_ccitt(body.encode("ascii")) == expected
+    return crc16_ccitt(body.encode("utf-8")) == expected
